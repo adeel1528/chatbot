@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="ur" dir="rtl">
+<head>
+  <base target="_top">
+  <title>Educational Chatbot</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <!-- Tailwind CSS CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Google Fonts -->
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Nastaliq+Urdu:wght@400;700&family=Inter:wght@400;700&display=swap" rel="stylesheet">
+  <!-- Firebase CDN -->
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+    import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+    import { getFirestore, collection, addDoc, onSnapshot, query, limit, serverTimestamp, setLogLevel } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+    
+    // Global variables for the canvas environment
+    const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+    const firebaseConfig = JSON.parse(typeof __firebase_config !== 'undefined' ? __firebase_config : '{}');
+    const initialAuthToken = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : null;
+    
+    // Set Firestore log level for debugging
+    setLogLevel('silent'); // Can be 'debug' for more verbose logging
+
+    const app = initializeApp(firebaseConfig);
+    const db = getFirestore(app);
+    const auth = getAuth(app);
+    
+    let userId = null;
+    let currentLanguage = 'urdu';
+
+    const chatBox = document.getElementById('chat-box');
+    const menuOptions = document.getElementById('menu-options');
+    const headerText = document.getElementById('header-text');
+    const langButton = document.getElementById('lang-button');
+    const userInput = document.getElementById('user-input');
+    const sendButton = document.getElementById('send-button');
+
+    const languageData = {
+      urdu: {
+        header: '?????? ??? ???',
+        welcome: '??? ?????! ?? ?? ???? ??? ????? ????? ????',
+        courses: '????? ??? ?? ????? ?????? ???:',
+        fees: '??? ?? ??????? ?? ??? ?? ?? ????? ?????',
+        cs: '??????? ????? ??? ???? ???? ?? ?? ?????????? ??? ????????? ?? ??? ???? ???',
+        ai: 'AI ??? ???? ????????? ?? ?? ?????? ?? ??????? ?? ??? ????? ??? ?????? ?? ???? ????? ???',
+        dataScience: '???? ????? ???? ?? ????? ???? ??? ?? ?? ????? ???? ???? ?? ??? ???',
+        webDev: '??? ???????? ??? ????? ??? ??? ?????????? ????? ?? ??? ???',
+        appDev: '??? ???????? ?????? ??? ???? ??? ?? ??? ?????????? ???? ???? ?? ??? ???',
+        notFound: '?????? ??? ?? ?? ??? ???? ???? ?????',
+        loading: '...',
+        mainMenu: '??? ????',
+        btnLabel: 'English',
+        placeholder: '????? ?????...'
+      },
+      english: {
+        header: 'Educational Chatbot',
+        welcome: 'Welcome! What would you like to know about?',
+        courses: 'We have the following courses available:',
+        fees: 'Please contact us for information on fees.',
+        cs: 'Computer Science is a broad field that covers algorithms and computation.',
+        ai: 'AI is a technology that enables machines to think and learn like humans.',
+        dataScience: 'Data Science is the study of analyzing data and extracting insights from it.',
+        webDev: 'Web Development is the process of building websites and web applications.',
+        appDev: 'App Development is the process of creating applications for mobile and desktop.',
+        notFound: 'Sorry, I couldn\'t understand that.',
+        loading: '...',
+        mainMenu: 'Main Menu',
+        btnLabel: '????',
+        placeholder: 'Type a message...'
+      }
+    };
+
+    const mockData = [
+      { id: 1, parent_id: null, keywords: ['main_menu'], response_key: 'welcome', is_menu: 'yes' },
+      { id: 2, parent_id: 1, keywords: ['?????', 'courses'], response_key: 'courses', is_menu: 'yes' },
+      { id: 3, parent_id: 1, keywords: ['???', 'fees'], response_key: 'fees', is_menu: 'yes' },
+      { id: 4, parent_id: 2, keywords: ['??????? ?????', 'computer science'], response_key: 'cs', is_menu: 'yes' },
+      { id: 5, parent_id: 2, keywords: ['??????? ?????????', 'artificial intelligence', 'ai'], response_key: 'ai', is_menu: 'yes' },
+      { id: 6, parent_id: 2, keywords: ['???? ?????', 'data science'], response_key: 'dataScience', is_menu: 'yes' },
+      { id: 7, parent_id: 2, keywords: ['??? ????????', 'web development'], response_key: 'webDev', is_menu: 'no' },
+      { id: 8, parent_id: 2, keywords: ['??? ????????', 'app development'], response_key: 'appDev', is_menu: 'no' },
+    ];
+
+    function addMessage(text, sender) {
+      const messageDiv = document.createElement('div');
+      messageDiv.classList.add('p-3', 'rounded-lg', 'max-w-xs', 'shadow-md', 'break-words', 'whitespace-pre-wrap');
+      
+      if (sender === 'user') {
+        messageDiv.classList.add('bg-blue-100', 'self-end', 'rounded-br-none', 'text-right');
+      } else if (sender === 'bot') {
+        messageDiv.classList.add('bg-gray-200', 'self-start', 'rounded-bl-none', 'text-left');
+      } else {
+        messageDiv.classList.add('bg-white', 'self-center', 'text-center', 'italic', 'text-gray-500', 'shadow-none');
+      }
+      
+      // Set font class based on language
+      messageDiv.classList.add(currentLanguage === 'urdu' ? 'urdu-font' : 'english-font');
+      
+      messageDiv.innerText = text;
+      chatBox.appendChild(messageDiv);
+      chatBox.scrollTop = chatBox.scrollHeight;
+    }
+    
+    function getChatbotReply(keyword) {
+      let responseText = languageData[currentLanguage].notFound;
+      let parentId = null;
+    
+      for (let item of mockData) {
+        if (item.keywords.map(k => k.toLowerCase()).includes(keyword.toLowerCase())) {
+          responseText = languageData[currentLanguage][item.response_key];
+          parentId = item.id;
+          break;
+        }
+      }
+    
+      const menuItems = [];
+      if (parentId) {
+        for (let item of mockData) {
+          if (item.parent_id === parentId && item.is_menu === 'yes') {
+            const keywordToUse = currentLanguage === 'urdu' ? item.keywords[0] : item.keywords[1] || item.keywords[0];
+            menuItems.push({ keyword: keywordToUse, text: languageData[currentLanguage][item.response_key] });
+          }
+        }
+      }
+    
+      if (!['main_menu'].includes(keyword.toLowerCase())) {
+        menuItems.push({ keyword: 'main_menu', text: languageData[currentLanguage].mainMenu });
+      }
+    
+      return { response: responseText, menuItems: menuItems };
+    }
+
+    function handleUserAction(keyword) {
+      if (!userId) {
+        addMessage('Authentication failed. Cannot send message.', 'error');
+        return;
+      }
+      
+      const userMessage = {
+        text: keyword,
+        sender: 'user',
+        timestamp: serverTimestamp(),
+        userId: userId
+      };
+      
+      addDoc(collection(db, `artifacts/${appId}/public/data/messages`), userMessage)
+        .then(() => {
+          const botReply = getChatbotReply(keyword);
+          const botMessage = {
+            text: botReply.response,
+            sender: 'bot',
+            timestamp: serverTimestamp(),
+            userId: userId
+          };
+          return addDoc(collection(db, `artifacts/${appId}/public/data/messages`), botMessage);
+        })
+        .then(() => {
+          const botReply = getChatbotReply(keyword);
+          displayMenu(botReply.menuItems);
+        })
+        .catch((e) => {
+          console.error("Error adding document: ", e);
+        });
+    }
+
+    function displayMenu(items) {
+      menuOptions.innerHTML = '';
+      items.forEach(item => {
+        const button = document.createElement('button');
+        button.classList.add('bg-blue-500', 'text-white', 'px-4', 'py-2', 'rounded-full', 'hover:bg-blue-600', 'transition-colors', 'duration-200');
+        button.innerText = item.text;
+        button.onclick = () => handleUserAction(item.keyword);
+        menuOptions.appendChild(button);
+      });
+    }
+    
+    function setLanguage(lang) {
+      currentLanguage = lang;
+      document.documentElement.lang = lang;
+      document.body.dir = lang === 'urdu' ? 'rtl' : 'ltr';
+      document.body.classList.remove('urdu-font', 'english-font');
+      document.body.classList.add(lang === 'urdu' ? 'urdu-font' : 'english-font');
+      headerText.innerText = languageData[currentLanguage].header;
+      langButton.innerText = languageData[currentLanguage].btnLabel;
+      userInput.placeholder = languageData[currentLanguage].placeholder;
+
+      // Reload chat history with new language
+      const messages = Array.from(chatBox.children).map(msg => ({ text: msg.innerText, sender: msg.classList.contains('bg-blue-100') ? 'user' : 'bot' }));
+      chatBox.innerHTML = '';
+      messages.forEach(msg => addMessage(msg.text, msg.sender));
+      
+      // Re-render menu options
+      const lastUserMessage = messages.reverse().find(msg => msg.sender === 'user');
+      if (lastUserMessage) {
+          const reply = getChatbotReply(lastUserMessage.text);
+          displayMenu(reply.menuItems);
+      } else {
+          displayMenu(getChatbotReply('main_menu').menuItems);
+      }
+    }
+
+    langButton.addEventListener('click', () => {
+      setLanguage(currentLanguage === 'urdu' ? 'english' : 'urdu');
+    });
+
+    sendButton.addEventListener('click', () => {
+      const text = userInput.value.trim();
+      if (text) {
+        handleUserAction(text);
+        userInput.value = '';
+      }
+    });
+
+    userInput.addEventListener('keypress', (e) => {
+      if (e.key === 'Enter') {
+        sendButton.click();
+      }
+    });
+
+    onAuthStateChanged(auth, async (user) => {
+      if (user) {
+        userId = user.uid;
+        
+        chatBox.innerHTML = '';
+        const messagesRef = collection(db, `artifacts/${appId}/public/data/messages`);
+        const q = query(messagesRef, limit(25));
+        
+        onSnapshot(q, (snapshot) => {
+          const messages = snapshot.docs.map(doc => {
+              const data = doc.data();
+              return {
+                  text: data.text,
+                  sender: data.sender,
+                  timestamp: data.timestamp
+              };
+          }).sort((a, b) => (a.timestamp ? a.timestamp.seconds : 0) - (b.timestamp ? b.timestamp.seconds : 0));
+          
+          chatBox.innerHTML = '';
+          messages.forEach(msg => {
+              let displayMessage = msg.text;
+              // Check if the message key exists in the language data and display the translated version
+              const keyEntry = mockData.find(item => item.keywords.includes(msg.text));
+              if (keyEntry) {
+                  displayMessage = languageData[currentLanguage][keyEntry.response_key];
+              }
+              addMessage(displayMessage, msg.sender);
+          });
+          
+          if (messages.length === 0) {
+            handleUserAction('main_menu');
+          } else {
+            const lastMessage = messages[messages.length - 1];
+            const reply = getChatbotReply(lastMessage.text);
+            displayMenu(reply.menuItems);
+          }
+        });
+      } else {
+        try {
+          if (initialAuthToken) {
+            await signInWithCustomToken(auth, initialAuthToken);
+          } else {
+            await signInAnonymously(auth);
+          }
+        } catch (error) {
+          console.error("Firebase Auth error:", error);
+          addMessage("Authentication error. Please try again later.", "error");
+        }
+      }
+    });
+    
+    setLanguage('urdu');
+  </script>
+</head>
+<body class="bg-gray-100 flex items-center justify-center min-h-screen rtl urdu-font">
+
+<div class="chat-container bg-white rounded-xl shadow-lg w-full max-w-2xl h-[90vh] flex flex-col m-4 overflow-hidden">
+  <div class="chat-header bg-blue-500 text-white p-4 text-center text-2xl font-bold relative flex justify-between items-center">
+    <span id="header-text">?????? ??? ???</span>
+    <button id="lang-button" class="bg-white text-blue-500 px-3 py-1 rounded-full text-sm font-semibold transition-transform duration-200 hover:scale-105">English</button>
+  </div>
+  <div id="chat-box" class="flex-grow p-5 overflow-y-auto flex flex-col gap-4">
+    <!-- Messages will be added here -->
+  </div>
+  <div id="menu-options" class="flex flex-wrap gap-2 p-3 bg-gray-50 border-t border-gray-200 justify-center">
+    <!-- Menu buttons will be added here -->
+  </div>
+  <div class="input-container flex p-4 bg-white border-t border-gray-200">
+    <input type="text" id="user-input" class="flex-grow px-4 py-2 border border-gray-300 rounded-full focus:outline-none focus:ring-2 focus:ring-blue-500" placeholder="????? ?????...">
+    <button id="send-button" class="ml-2 bg-blue-500 text-white rounded-full p-2 w-10 h-10 flex items-center justify-center transition-transform duration-200 hover:scale-105 active:scale-95">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" class="w-5 h-5">
+        <path d="M3.478 2.405a.75.75 0 00-.926.94l2.432 7.945a.75.75 0 00.925.94l6.072-2.839-6.072-2.839a.75.75 0 00-.926.94z" />
+        <path d="M12.478 19.595a.75.75 0 00.926-.94l-2.432-7.945a.75.75 0 00-.925-.94l-6.072 2.839 6.072 2.839z" />
+        <path fill-rule="evenodd" d="M12.478 19.595a.75.75 0 00.926-.94l-2.432-7.945a.75.75 0 00-.925-.94l-6.072 2.839 6.072 2.839z" clip-rule="evenodd" />
+      </svg>
+    </button>
+  </div>
+</div>
+
+</body>
+</html>
